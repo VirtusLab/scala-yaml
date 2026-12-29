@@ -272,9 +272,8 @@ private class StringTokenizer(str: String) extends Tokenizer {
           case '"' =>
             in.skipCharacter()
             sb.toString
-          case '\\' if in.peekNext() == '"' =>
-            in.skipN(2)
-            sb.append('"')
+          case '\\' =>
+            readEscape(sb)
             readScalar()
           case c =>
             if (c == '\n' || c == '\r' && in.peekNext() == '\n') {
@@ -604,6 +603,76 @@ private class StringTokenizer(str: String) extends Tokenizer {
     }
   }
 
+  /**
+   * Reads an escape sequence in a double-quoted scalar - https://yaml.org/spec/1.2.2/#57-escaped-characters
+   */
+  private def readEscape(sb: java.lang.StringBuilder): Unit = {
+    val range = in.range
+    in.skipCharacter() // skip backslash
+    in.peek() match {
+      case Reader.nullTerminator =>
+        throw ScannerError.from(range, "Unfinished escape sequence in double-quoted scalar")
+      case _ if in.isNewline => skipEscapedLineBreak(sb)
+      case 'x'               => sb.appendCodePoint(readHex(2, range))
+      case 'u'               => sb.appendCodePoint(readHex(4, range))
+      case 'U'               => sb.appendCodePoint(readHex(8, range))
+      case c =>
+        StringTokenizer.simpleEscapes.get(c) match {
+          case Some(escaped) =>
+            in.skipCharacter()
+            sb.append(escaped)
+          case None =>
+            throw ScannerError.from(
+              range,
+              s"Unknown escape sequence '\\$c' in double-quoted scalar"
+            )
+        }
+    }
+  }
+
+  private def readHex(length: Int, range: Range): Int = {
+    @tailrec
+    def loop(left: Int, codePoint: Int): Int =
+      if (left == 0) codePoint
+      else {
+        val digit = in.peek() match {
+          case c if c >= '0' && c <= '9' => c - '0'
+          case c if c >= 'a' && c <= 'f' => c - 'a' + 10
+          case c if c >= 'A' && c <= 'F' => c - 'A' + 10
+          case _ =>
+            throw ScannerError.from(
+              range,
+              s"Expected $length hexadecimal digits in escape sequence in double-quoted scalar"
+            )
+        }
+        in.skipCharacter()
+        val next = codePoint * 16 + digit
+        if (next > Character.MAX_CODE_POINT)
+          throw ScannerError.from(
+            range,
+            "Escaped code point is beyond U+10FFFF in double-quoted scalar"
+          )
+        loop(left - 1, next)
+      }
+    in.skipCharacter() // skip x, u or U
+    loop(length, 0)
+  }
+
+  /**
+   * An escaped line break is removed together with the next line's leading blanks; empty lines become line feeds.
+   */
+  private def skipEscapedLineBreak(sb: java.lang.StringBuilder): Unit = {
+    def skipBlanks(): Unit = while (in.peek() == ' ' || in.peek() == '\t') in.skipCharacter()
+
+    in.skipCharacter() // skip line break
+    skipBlanks()
+    while (in.isNewline) {
+      sb.append('\n')
+      in.skipCharacter()
+      skipBlanks()
+    }
+  }
+
   def skipSpaces(): Unit =
     while (in.peek() == ' ') in.skipCharacter()
 
@@ -615,4 +684,29 @@ private class StringTokenizer(str: String) extends Tokenizer {
 
   private def skipComment(): Unit = while (in.peek() != Reader.nullTerminator && !in.isNewline)
     in.skipCharacter()
+}
+
+private object StringTokenizer {
+
+  /** One-character escapes in double-quoted scalars - https://yaml.org/spec/1.2.2/#57-escaped-characters */
+  val simpleEscapes: Map[Char, Char] = Map(
+    '0'  -> '\u0000',
+    'a'  -> '\u0007',
+    'b'  -> '\b',
+    't'  -> '\t',
+    '\t' -> '\t',
+    'n'  -> '\n',
+    'v'  -> '\u000b',
+    'f'  -> '\f',
+    'r'  -> '\r',
+    'e'  -> '\u001b',
+    ' '  -> ' ',
+    '"'  -> '"',
+    '/'  -> '/',
+    '\\' -> '\\',
+    'N'  -> '\u0085',
+    '_'  -> '\u00a0',
+    'L'  -> '\u2028',
+    'P'  -> '\u2029'
+  )
 }
