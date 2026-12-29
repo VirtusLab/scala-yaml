@@ -14,7 +14,7 @@ class ScalarSpec extends BaseYamlSuite {
     val expectedEvents = List(
       StreamStart,
       DocumentStart(),
-      Scalar("mnt\\\\#dd", ScalarStyle.Plain),
+      Scalar("mnt\\#dd", ScalarStyle.Plain),
       DocumentEnd(),
       StreamEnd
     )
@@ -62,7 +62,7 @@ class ScalarSpec extends BaseYamlSuite {
       StreamStart,
       DocumentStart(),
       SequenceStart(),
-      Scalar("block\\n", ScalarStyle.Folded),
+      Scalar("block\n", ScalarStyle.Folded),
       Scalar("plain again"),
       SequenceEnd,
       DocumentEnd(),
@@ -238,17 +238,99 @@ class ScalarSpec extends BaseYamlSuite {
     assertEquals(yaml.events, Right(expectedEvents))
   }
 
-  test("dont escape in double quotes") {
+  test("decode line feed escape in double quotes") {
     val yaml = """ "double \n quote" """
 
     val expectedEvents = List(
       StreamStart,
       DocumentStart(),
-      Scalar("""double \n quote""", ScalarStyle.DoubleQuoted),
+      Scalar("double \n quote", ScalarStyle.DoubleQuoted),
       DocumentEnd(),
       StreamEnd
     )
     assertEquals(yaml.events, Right(expectedEvents))
+  }
+
+  test("plain value keeps backslashes") {
+    val yaml = """path_regex: .*\.(env|json)$"""
+
+    val expectedEvents = List(
+      StreamStart,
+      DocumentStart(),
+      MappingStart(),
+      Scalar("path_regex"),
+      Scalar(""".*\.(env|json)$"""),
+      MappingEnd,
+      DocumentEnd(),
+      StreamEnd
+    )
+    assertEquals(yaml.events, Right(expectedEvents))
+  }
+
+  test("single quote keeps backslashes") {
+    val yaml = """'a\b'"""
+
+    val expectedEvents = List(
+      StreamStart,
+      DocumentStart(),
+      Scalar("""a\b""", ScalarStyle.SingleQuoted),
+      DocumentEnd(),
+      StreamEnd
+    )
+    assertEquals(yaml.events, Right(expectedEvents))
+  }
+
+  test("decode escapes in double quotes") {
+    val yaml = """"\\ \" \n \t \x41 \U0001F600 \""" + "u00e9\""
+
+    val expectedEvents = List(
+      StreamStart,
+      DocumentStart(),
+      Scalar(
+        "\\ \" \n \t A " + new String(Character.toChars(0x1f600)) + " \u00e9",
+        ScalarStyle.DoubleQuoted
+      ),
+      DocumentEnd(),
+      StreamEnd
+    )
+    assertEquals(yaml.events, Right(expectedEvents))
+  }
+
+  test("escaped line break in double quotes joins lines") {
+    val yaml =
+      s"""|"first \\
+          |   second \\
+          |
+          |  third"
+          |""".stripMargin
+
+    val expectedEvents = List(
+      StreamStart,
+      DocumentStart(),
+      Scalar("first second \nthird", ScalarStyle.DoubleQuoted),
+      DocumentEnd(),
+      StreamEnd
+    )
+    assertEquals(yaml.events, Right(expectedEvents))
+  }
+
+  private def assertScannerError(yaml: String, message: String): Unit =
+    yaml.events match {
+      case Left(error: ScannerError) => assert(error.msg.contains(message), error.msg)
+      case other                     => fail(s"Expected a ScannerError, got $other")
+    }
+
+  test("unknown escape in double quotes is an error") {
+    assertScannerError(""""a\qb"""", """Unknown escape sequence '\q'""")
+  }
+
+  test("invalid hexadecimal escape in double quotes is an error") {
+    assertScannerError(""""\x4g"""", "Expected 2 hexadecimal digits")
+    assertScannerError(""""\U00110000"""", "beyond U+10FFFF")
+  }
+
+  test("trailing backslash in double quotes is an error") {
+    assertScannerError(""""a\""", "Unfinished escape sequence")
   }
 
   test("double quote special characters") {
@@ -299,7 +381,7 @@ class ScalarSpec extends BaseYamlSuite {
       Scalar("command"),
       SequenceStart(),
       Scalar("bash"),
-      Scalar("set -e\\n\\ntest\\nyaml", ScalarStyle.Folded),
+      Scalar("set -e\n\ntest\nyaml", ScalarStyle.Folded),
       SequenceEnd,
       MappingEnd,
       DocumentEnd(),
@@ -319,7 +401,7 @@ class ScalarSpec extends BaseYamlSuite {
     val expectedEvents = List(
       StreamStart,
       DocumentStart(),
-      Scalar("folded text\\n", ScalarStyle.Folded),
+      Scalar("folded text\n", ScalarStyle.Folded),
       DocumentEnd(),
       StreamEnd
     )
@@ -343,7 +425,7 @@ class ScalarSpec extends BaseYamlSuite {
       Scalar("certificate"),
       Scalar(
         // should preserve line breaks and not consume next mapping (kind: v1)
-        "-----BEGIN CERTIFICATE----- 0MTk0MVoXDenkKThvP7IS9q +Dzv5hG392KWh5f8xJNs4LbZyl901MeReiLrPH3w= -----END CERTIFICATE----\\n\\n\\n",
+        "-----BEGIN CERTIFICATE----- 0MTk0MVoXDenkKThvP7IS9q +Dzv5hG392KWh5f8xJNs4LbZyl901MeReiLrPH3w= -----END CERTIFICATE----\n\n\n",
         ScalarStyle.Folded
       ),
       Scalar("kind"),
@@ -367,7 +449,7 @@ class ScalarSpec extends BaseYamlSuite {
     val expectedEvents = List(
       StreamStart,
       DocumentStart(explicit = true),
-      Scalar("line1 line3\\n", ScalarStyle.Folded),
+      Scalar("line1 line3\n", ScalarStyle.Folded),
       DocumentEnd(),
       StreamEnd
     )
@@ -589,7 +671,7 @@ class ScalarSpec extends BaseYamlSuite {
       MappingStart(),
       Scalar("example"),
       Scalar(
-        "Several lines of text, with some \"quotes\" of various 'types', and also a blank line:\\nand two blank lines:\\n\\nand some text with\\n  extra indentation\\non the next line, plus another line at the end.\\n",
+        "Several lines of text, with some \"quotes\" of various 'types', and also a blank line:\nand two blank lines:\n\nand some text with\n  extra indentation\non the next line, plus another line at the end.\n",
         ScalarStyle.Folded
       ),
       MappingEnd,
@@ -615,7 +697,7 @@ class ScalarSpec extends BaseYamlSuite {
       MappingStart(),
       Scalar("example"),
       Scalar(
-        "Several lines of text, with some \"quotes\" of various 'types', and also a blank line:\\nand two blank lines:\\n\\nand some text with\\n  extra indentation\\non the next line, plus another line at the end.",
+        "Several lines of text, with some \"quotes\" of various 'types', and also a blank line:\nand two blank lines:\n\nand some text with\n  extra indentation\non the next line, plus another line at the end.",
         ScalarStyle.Folded
       ),
       MappingEnd,
@@ -643,7 +725,7 @@ class ScalarSpec extends BaseYamlSuite {
       MappingStart(),
       Scalar("example"),
       Scalar(
-        "Several lines of text, with some \"quotes\" of various 'types', and also a blank line:\\nand two blank lines:\\n\\nand some text with\\n  extra indentation\\non the next line, plus another line at the end.\\n\\n\\n",
+        "Several lines of text, with some \"quotes\" of various 'types', and also a blank line:\nand two blank lines:\n\nand some text with\n  extra indentation\non the next line, plus another line at the end.\n\n\n",
         ScalarStyle.Folded
       ),
       MappingEnd,

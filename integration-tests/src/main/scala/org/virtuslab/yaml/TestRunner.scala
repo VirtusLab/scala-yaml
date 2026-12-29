@@ -68,7 +68,8 @@ object TestRunnerUtils {
         case MappingStart(data)      => s"+MAP${data.asString}"
         case MappingEnd              => "-MAP"
         case Alias(alias)            => s"=ALI *$alias"
-        case Scalar(value, style, data) =>
+        case Scalar(rawValue, style, data) =>
+          val value = escapeScalarValue(rawValue)
           style match {
             case ScalarStyle.Plain        => s"=VAL${data.asString} :$value"
             case ScalarStyle.DoubleQuoted => s"""=VAL${data.asString} "$value"""
@@ -78,6 +79,17 @@ object TestRunnerUtils {
           }
       }
       .mkString("\n")
+
+  /** Escapes a scalar value the way the yaml-test-suite event format does. */
+  private def escapeScalarValue(value: String): String =
+    value.flatMap {
+      case '\\' => "\\\\"
+      case '\n' => "\\n"
+      case '\t' => "\\t"
+      case '\r' => "\\r"
+      case '\b' => "\\b"
+      case c    => c.toString
+    }
 
 }
 
